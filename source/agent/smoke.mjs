@@ -32,8 +32,13 @@ const broken = call('eval', {base_revision:1, operations:[
 ]});
 const inspect = call('inspect', {});
 const stale = call('eval', {base_revision:0, operations:[{op:'remove',id:'plate'}]});
+const exported = call('export', {id:'plate', filename:'batch.glb'});
+const overwrite = call('export', {id:'plate', filename:'batch.glb'});
+const traversal = call('export', {id:'plate', filename:'../outside.glb'});
 const undo = call('tx', {action:'undo'});
-const run = spawnSync(binary, ['--mcp',solver], {
+const dir = mkdtempSync(join(tmpdir(),'blender-agent-'));
+try {
+const run = spawnSync(binary, ['--mcp',solver,'--output-dir',dir], {
   input:msgs.map(x=>JSON.stringify(x)).join('\n')+'\n',
   encoding:'utf8', timeout:120000
 });
@@ -55,8 +60,13 @@ const expected = 80*40*6 - 2*6*32*9*Math.sin(2*Math.PI/64);
 assert.ok(Math.abs(Math.abs(plate.signed_volume)-expected)<0.1);
 assert.equal(responses.get(stale).isError,true);
 assert.deepEqual(output(undo).parts,{});
-const dir = mkdtempSync(join(tmpdir(),'blender-agent-'));
-try {
+assert.equal(responses.get(exported).isError,false);
+assert.equal(responses.get(overwrite).isError,true);
+assert.equal(responses.get(traversal).isError,true);
+const batch=readFileSync(join(dir,'batch.glb'));
+assert.equal(batch.readUInt32LE(0),0x46546c67);
+assert.equal(batch.length,output(exported).bytes);
+
   const glb = join(dir,'plate.glb');
   const demo = spawnSync(binary,['--demo',glb,solver],{encoding:'utf8',timeout:120000});
   assert.equal(demo.status,0,demo.stderr);

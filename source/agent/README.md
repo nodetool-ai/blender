@@ -1,15 +1,25 @@
 # Blender Agent: native geometry experiment
 
 This is a proof of concept for calling Blender's C++ geometry algorithms without
-starting the Blender application. The executable has its own entry point, owns
-detached meshes, and never invokes the window manager, editor operators, Python
-or a scene dependency graph. Meshes are released through Blender's ID allocator.
+starting the Blender application. There are two native backends sharing a
+command protocol and GLB writer.
 
-**Status:** experimental, opt-in. The initial link still pulls in much of the
-Blender kernel's transitive dependency graph (including UI-related libraries).
-The objective is to measure it first and then strip dependencies. This is not
-yet a small independently packaged geometry library or a thread-safe multiwriter
-engine. All requests are serialized on the calling thread, while Blender's
+- **`blender-agent-lite`** (recommended): links Blender's low-level `blenlib`
+  and uses exact, GMP-backed Boolean operations on `IMeshArena`. There is no
+  BKE scene database, RNA initialization, Python, window manager or GPU runtime.
+  The shared immutable geometry retains exact rational coordinates across edits.
+- **`blender-agent`**: calls Blender's higher-level GEO and BKE APIs on detached
+  mesh IDs. It supports Blender's Manifold, Exact and Float solvers when built
+  with the corresponding dependencies.
+- **`blender-agent-kernel`**: a direct exact-Boolean benchmark, with prebuilt
+  non-overlapping operands and self-intersection handling disabled.
+
+**Status:** experimental, opt-in. The mesh-only executable and benchmark were
+compiled, linked and exercised end-to-end on Linux x86-64. The BKE variant
+compiled as separate translation units, but its full build hit a missing EGL
+development header in the transitive GHOST dependency. The mesh-only runtime
+avoids this dependency entirely. Neither is yet a hardened production service
+or a thread-safe multiwriter engine. All requests are serialized on the calling thread, while Blender's
 individual native algorithms retain their internal parallelism.
 
 ## Build
@@ -35,7 +45,7 @@ cmake -S . -B ../build-agent -G Ninja \
   -D WITH_AGENT_RUNTIME=ON -D WITH_MANIFOLD=ON -D WITH_GMP=ON \
   -D WITH_GHOST_WAYLAND=OFF -D WITH_GHOST_X11=OFF \
   -D WITH_BUILDINFO=OFF -D WITH_GTESTS=OFF
-cmake --build ../build-agent --target blender-agent --parallel 4
+cmake --build ../build-agent --target blender-agent-lite blender-agent-kernel --parallel 4
 ```
 
 The build deliberately forbids embedded Python for this target. Blender still
@@ -44,16 +54,20 @@ uses its regular code generators during compilation.
 ## Native runtime
 
 ```sh
-../build-agent/bin/blender-agent --demo /tmp/plate.glb manifold
-../build-agent/bin/blender-agent --benchmark manifold 7
-../build-agent/bin/blender-agent --benchmark exact 7
-node source/agent/smoke.mjs ../build-agent/bin/blender-agent
+../build-agent/bin/blender-agent-lite --demo /tmp/plate.glb exact
+../build-agent/bin/blender-agent-lite --benchmark exact 7
+../build-agent/bin/blender-agent-kernel 7
+node source/agent/smoke.mjs ../build-agent/bin/blender-agent-lite exact
+node source/agent/rpc_bench.mjs ../build-agent/bin/blender-agent-lite exact
 ```
 
 The benchmark uses a fixed 80×40×6 plate with 1, 20, and 100 non-overlapping
 polygonal cylinder cutters (32 segments, radius 1, height 10). All placements
-are centered and Z-up. Timings cover only the native Boolean call, with operands
-already constructed, one warmup, and independent verified runs. The benchmark
+are centered and Z-up. The kernel
+probe measures only the native Boolean call, with operands already constructed.
+The lite backend includes conversion from committed meshes into the Boolean
+arena and uses self-intersection handling. Both perform one warmup before timing seven
+independent verified runs by default. The benchmark
 checks edge incidence and analytic polygonal volume (not the area of an ideal
 circle). Compare against Sculta only using identical tessellation, placements,
 solver assumptions and measurement boundaries. Inspect reports signed volume,
@@ -66,11 +80,14 @@ modifiers and metadata. No Blender file IO or export operators are needed.
 
 ## MCP stdio
 
-Configure the command as the absolute path to the executable, with arguments
-`["--mcp", "manifold"]`. The prototype supports JSON-RPC newline-delimited
+Configure the command as the absolute path to `blender-agent-lite`, with
+arguments `["--mcp", "exact"]`. To allow export, append
+`["--output-dir", "/absolute/existing/output/directory"]`. The prototype supports JSON-RPC newline-delimited
 messages using MCP protocol version 2024-11-05.
 
-Tools: `eval` (batch edits), `inspect` (scene or part), `tx` (undo or reset).
+Tools: `eval` (batch edits), `inspect` (scene or part), `tx` (undo or reset),
+and optionally `export` (one named part to a new GLB file in the configured
+directory).
 
 An example argument object for `eval`:
 
@@ -94,16 +111,43 @@ The entire edit commits only after validation; undo keeps the last 16 snapshots
 by sharing immutable mesh references. Names are stable within the session.
 Agents may use the optional base revision to detect stale edits. JSON batches
 are the first version of the modeling IR; a compact DSL can compile to them.
-Export is CLI-only in this milestone; no agent-controlled filesystem paths.
+The export tool only accepts a basename ending in `.glb`; it checks for
+existing files and rejects path traversal. The output directory must be
+controlled by the local caller. This is a local prototype, not a race-hardened
+filesystem sandbox.
+
+## Initial measured results
+
+Linux x86-64, GCC 14.2, AMD EPYC 9V74, Blender commit
+`ebe40534b2222cb99c8f802753f13d01726d5d79`.
+The actual build graph for the lite target had 186 Ninja commands, compared to
+4,380 for the BKE-based target during this experiment. Lite links TBB and
+standard runtime shared libraries (GMP is static); no GPU or Python shared
+libraries appear in `ldd`. The stripped binary was approximately 3.2 MB, not
+including TBB and system libraries.
+
+| Holes | Direct exact kernel median | Lite backend median |
+| ---: | ---: | ---: |
+| 1 | 9.91 ms | 16.61 ms |
+| 20 | 127.16 ms | 221.27 ms |
+| 100 | 935.76 ms | 1361.77 ms |
+
+All benchmark outputs passed edge incidence and polygonal volume checks.
+One local stdio run measured startup to initialize at 14.81 ms, ping
+P50 0.031 ms / P95 0.089 ms, box evaluation P50 0.057 ms / P95 0.120 ms, and
+inspection P50 0.041 ms / P95 0.085 ms (100 samples, 10 warmups).
+These are diagnostic results from one environment. LLM inference, network
+latency, export, and Sculta are not included. Raw samples are under
+`results/`.
 
 ## Next experiments
 
-- Measure startup, peak RSS, library dependency closure and end-to-end RPC.
-- Replace large ID type and kernel dependency registrations with a supported
-  mesh-only initialization path. Audit and test each removal.
+- Measure peak RSS and comparisons against matched Sculta workloads.
+- Add a direct Manifold backend at the same low level to reduce Boolean latency.
+- Continue the higher-level GEO/BKE route for Bevel, UVs and modifiers when needed; keep the exact mesh backend independent.
 - Benchmark independent geometry operations under sanitizers before enabling
   concurrent evaluation; removing UI polling does not ensure thread safety.
-- Add batch export with a confined output directory, resource/time budgets,
-  revision-aware mesh patches, more modeling verbs and structured diagnostics.
+- Add scene/batch export, resource/time budgets, revision-aware mesh patches,
+  more modeling verbs and structured diagnostics.
 - Integrate with NodeTool's Model3D IDs and editing operations via a worker
   backend. Avoid a GLB round trip for every transform by sharing mesh buffers.

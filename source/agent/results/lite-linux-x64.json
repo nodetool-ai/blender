@@ -1,0 +1,107 @@
+[
+  {
+    "geometry": {
+      "boundary_edges": 0,
+      "bounds": [
+        [
+          -40.0,
+          -20.0,
+          -3.0
+        ],
+        [
+          40.0,
+          20.0,
+          3.0
+        ]
+      ],
+      "closed_edges": true,
+      "edges": 112,
+      "faces": 40,
+      "non_manifold_edges": 0,
+      "signed_volume": 19181.27132908646,
+      "triangles": 144,
+      "vertices": 72
+    },
+    "holes": 1,
+    "median_ms": 16.605596,
+    "samples_ms": [
+      14.130778,
+      15.57979,
+      16.36331,
+      16.605596,
+      17.220811,
+      17.403306,
+      46.2356
+    ]
+  },
+  {
+    "geometry": {
+      "boundary_edges": 0,
+      "bounds": [
+        [
+          -40.0,
+          -20.0,
+          -3.0
+        ],
+        [
+          40.0,
+          20.0,
+          3.0
+        ]
+      ],
+      "closed_edges": true,
+      "edges": 2012,
+      "faces": 662,
+      "non_manifold_edges": 0,
+      "signed_volume": 18825.42658172901,
+      "triangles": 2700,
+      "vertices": 1312
+    },
+    "holes": 20,
+    "median_ms": 221.269549,
+    "samples_ms": [
+      200.058476,
+      206.672716,
+      208.764135,
+      221.269549,
+      222.870413,
+      243.021209,
+      254.13537
+    ]
+  },
+  {
+    "geometry": {
+      "boundary_edges": 0,
+      "bounds": [
+        [
+          -40.0,
+          -20.0,
+          -3.0
+        ],
+        [
+          40.0,
+          20.0,
+          3.0
+        ]
+      ],
+      "closed_edges": true,
+      "edges": 10081,
+      "faces": 3303,
+      "non_manifold_edges": 0,
+      "signed_volume": 17327.132908645126,
+      "triangles": 13556,
+      "vertices": 6580
+    },
+    "holes": 100,
+    "median_ms": 1361.77091,
+    "samples_ms": [
+      1251.105386,
+      1345.507257,
+      1353.798777,
+      1361.77091,
+      1365.106352,
+      1383.462804,
+      1421.775368
+    ]
+  }
+]

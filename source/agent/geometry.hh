@@ -12,7 +12,8 @@
 
 namespace blender::agent {
 using Json = nlohmann::json;
-using MeshRef = std::shared_ptr<const Mesh>;
+struct Geometry;
+using MeshRef = std::shared_ptr<const Geometry>;
 
 struct Part {
   MeshRef mesh;

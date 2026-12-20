@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 NodeTool Contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "geometry.hh"
+#include "glb.hh"
 
 #include <algorithm>
 #include <bit>
@@ -46,12 +47,18 @@ Runtime::~Runtime()
   CLG_exit();
 }
 
+struct Geometry {
+  explicit Geometry(Mesh *m) : native(m) {}
+  ~Geometry() { BKE_id_free(nullptr, native); }
+  Mesh *native;
+};
+
 static MeshRef own(Mesh *mesh)
 {
   if (!mesh) {
     throw std::runtime_error("Blender returned no mesh");
   }
-  return MeshRef(mesh, [](const Mesh *m) { BKE_id_free(nullptr, const_cast<Mesh *>(m)); });
+  return std::make_shared<Geometry>(mesh);
 }
 
 static bool positive(float value)
@@ -93,9 +100,9 @@ MeshRef difference(const Part &base, const std::vector<Part> &cutters,
   Array<const Mesh *> meshes(count);
   Array<float4x4> transforms(count, float4x4::identity());
   Array<Array<short>> remaps(count);
-  meshes[0] = base.mesh.get();
+  meshes[0] = base.mesh->native;
   for (int i = 1; i < count; ++i) {
-    meshes[i] = cutters[i - 1].mesh.get();
+    meshes[i] = cutters[i - 1].mesh->native;
     transforms[i].location() = cutters[i - 1].at - base.at;
   }
   geometry::boolean::BooleanOpParameters params{geometry::boolean::Operation::Difference};
@@ -117,7 +124,7 @@ MeshRef difference(const Part &base, const std::vector<Part> &cutters,
 
 Json inspect(const Part &part)
 {
-  const Mesh &m = *part.mesh;
+  const Mesh &m = *part.mesh->native;
   const auto pos = m.vert_positions();
   const auto corners = m.corner_verts();
   const auto tris = m.corner_tris();
@@ -163,79 +170,17 @@ Json inspect(const Part &part)
           {"signed_volume", volume6 / 6.0}};
 }
 
-/* Minimal glTF 2.0 triangle mesh export, using Blender's tessellation.
- * Encode in little endian and convert Blender's Z-up to glTF's Y-up. */
-static void append_u32(std::vector<char> &bytes, uint32_t v)
-{
-  for (int i = 0; i < 4; ++i) {
-    bytes.push_back(char((v >> (8*i)) & 0xff));
-  }
-}
-
 void export_glb(const Part &part, const std::string &path)
 {
-  const auto positions = part.mesh->vert_positions();
-  const auto tris = part.mesh->corner_tris();
-  const auto corners = part.mesh->corner_verts();
-  if (positions.is_empty() || tris.is_empty()) {
-    throw std::runtime_error("cannot export an empty mesh");
-  }
-  std::vector<char> bin;
-  float3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-  for (const float3 &p : positions) {
-    const float3 v(p.x, p.z, -p.y);
-    for (int i = 0; i < 3; ++i) {
-      lo[i] = std::min(lo[i], v[i]);
-      hi[i] = std::max(hi[i], v[i]);
-      append_u32(bin, std::bit_cast<uint32_t>(v[i]));
-    }
-  }
-  const size_t index_offset = bin.size();
+  const auto positions = part.mesh->native->vert_positions();
+  const auto tris = part.mesh->native->corner_tris();
+  const auto corners = part.mesh->native->corner_verts();
+  std::vector<int3> indices;
+  indices.reserve(tris.size());
   for (const int3 &tri : tris) {
-    for (int i = 0; i < 3; ++i) {
-      append_u32(bin, uint32_t(corners[tri[i]]));
-    }
+    indices.emplace_back(corners[tri[0]], corners[tri[1]], corners[tri[2]]);
   }
-  Json doc = {
-    {"asset", {{"version", "2.0"}, {"generator", "blender-agent"}}},
-    {"scene", 0}, {"scenes", Json::array({{{"nodes", {0}}}})},
-    {"nodes", Json::array({{{"mesh", 0},
-      {"translation", {part.at.x, part.at.z, -part.at.y}}}})},
-    {"meshes", Json::array({{{"primitives", Json::array({
-      {{"attributes", {{"POSITION", 0}}}, {"indices", 1}}})}}})},
-    {"buffers", Json::array({{{"byteLength", bin.size()}}})},
-    {"bufferViews", Json::array({
-      {{"buffer", 0}, {"byteOffset", 0}, {"byteLength", index_offset}, {"target", 34962}},
-      {{"buffer", 0}, {"byteOffset", index_offset}, {"byteLength", bin.size()-index_offset},
-       {"target", 34963}}})},
-    {"accessors", Json::array({
-      {{"bufferView", 0}, {"componentType", 5126}, {"count", positions.size()},
-       {"type", "VEC3"}, {"min", {lo.x,lo.y,lo.z}}, {"max", {hi.x,hi.y,hi.z}}},
-      {{"bufferView", 1}, {"componentType", 5125}, {"count", tris.size()*3},
-       {"type", "SCALAR"}}})}
-  };
-  std::string json = doc.dump();
-  while (json.size() % 4) json.push_back(' ');
-  const size_t total = 12 + 8 + json.size() + 8 + bin.size();
-  if (total > std::numeric_limits<uint32_t>::max()) {
-    throw std::runtime_error("GLB exceeds 4 GiB");
-  }
-  std::vector<char> header;
-  append_u32(header, 0x46546c67);
-  append_u32(header, 2);
-  append_u32(header, uint32_t(total));
-  append_u32(header, uint32_t(json.size()));
-  append_u32(header, 0x4e4f534a);
-  std::ofstream out(path, std::ios::binary);
-  out.write(header.data(), header.size());
-  out.write(json.data(), json.size());
-  header.clear();
-  append_u32(header, uint32_t(bin.size()));
-  append_u32(header, 0x004e4942);
-  out.write(header.data(), header.size());
-  out.write(bin.data(), bin.size());
-  out.close();
-  if (!out) throw std::runtime_error("GLB write failed");
+  write_glb(std::vector<float3>(positions.begin(), positions.end()), indices, part.at, path);
 }
 
 Json benchmark(geometry::boolean::Solver solver, int repetitions)

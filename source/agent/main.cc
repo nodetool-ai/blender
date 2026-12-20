@@ -4,6 +4,8 @@
 
 #include <cmath>
 #include <iostream>
+#include <filesystem>
+#include <optional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -46,6 +48,7 @@ class Session {
   std::vector<Scene> undo_;
   uint64_t revision_ = 0;
   Solver solver_;
+  std::optional<std::filesystem::path> output_dir_;
 
   void commit(Scene next)
   {
@@ -56,7 +59,8 @@ class Session {
   }
 
  public:
-  explicit Session(Solver solver) : solver_(solver) {}
+  explicit Session(Solver solver, std::optional<std::filesystem::path> output_dir)
+      : solver_(solver), output_dir_(std::move(output_dir)) {}
 
   Json observe(const Scene &scene) const
   {
@@ -138,6 +142,24 @@ class Session {
       }
       return {{"revision", revision_}, {"parts", observe(parts_)}};
     }
+    if (tool == "export") {
+      if (!output_dir_) throw std::runtime_error("export requires --output-dir");
+      const auto id = name(args.at("id"));
+      const auto file = args.at("filename").get<std::string>();
+      const std::filesystem::path leaf(file);
+      if (file.empty() || file.size()>128 || leaf.has_parent_path() ||
+          leaf.extension()!=".glb" || leaf.filename()!=leaf ||
+          file.find('\\')!=std::string::npos) {
+        throw std::runtime_error("export requires a simple .glb filename");
+      }
+      const auto path = *output_dir_ / leaf;
+      if (std::filesystem::symlink_status(path).type()!=std::filesystem::file_type::not_found) {
+        throw std::runtime_error("output already exists");
+      }
+      export_glb(parts_.at(id), path.string());
+      return {{"revision",revision_},{"path",path.string()},
+              {"bytes",std::filesystem::file_size(path)}};
+    }
     if (tool == "tx") {
       const auto action = args.at("action").get<std::string>();
       if (action == "undo") {
@@ -156,20 +178,25 @@ class Session {
   }
 };
 
-static Json tools_list()
+static Json tools_list(bool allow_export)
 {
   // Operation-specific validation is performed by eval before commit.
-  return Json::parse(R"json([
+  Json tools = Json::parse(R"json([
     {"name":"eval","description":"Execute 1–256 operations atomically. Operations: box {op,id,size:[x,y,z],at?}; cylinder {op,id,radius,height,segments?,at?}; instance {op,id,source,at?}; difference {op,id,base,cutters:[id,...],at?}; remove {op,id}. Positive sizes, centered primitives, Z-up. Returns revision and delta.",
      "inputSchema":{"type":"object","properties":{"base_revision":{"type":"integer","minimum":0},"operations":{"type":"array","minItems":1,"maxItems":256,"items":{"type":"object","required":["op","id"],"properties":{"op":{"enum":["box","cylinder","instance","difference","remove"]},"id":{"type":"string"},"size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"at":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"radius":{"type":"number"},"height":{"type":"number"},"segments":{"type":"integer"},"source":{"type":"string"},"base":{"type":"string"},"cutters":{"type":"array","items":{"type":"string"}}}}}},"required":["operations"],"additionalProperties":false}},
     {"name":"inspect","description":"Inspect part or scene bounds, volume, counts and edge topology. Closed edges alone do not prove manifoldness.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"additionalProperties":false}},
     {"name":"tx","description":"Undo the previous committed batch or reset the scene.","inputSchema":{"type":"object","properties":{"action":{"enum":["undo","reset"]}},"required":["action"],"additionalProperties":false}}
   ])json");
+  if (allow_export) tools.push_back(Json::parse(R"json(
+    {"name":"export","description":"Write a part as a new GLB file in the configured output directory.",
+     "inputSchema":{"type":"object","properties":{"id":{"type":"string"},"filename":{"type":"string"}},"required":["id","filename"],"additionalProperties":false}}
+  )json"));
+  return tools;
 }
 
-static void mcp(Solver solver)
+static void mcp(Solver solver, std::optional<std::filesystem::path> output_dir)
 {
-  Session session(solver);
+  Session session(solver, output_dir);
   std::string line;
   while (std::getline(std::cin, line)) {
     Json response = {{"jsonrpc", "2.0"}, {"id", nullptr}};
@@ -187,7 +214,7 @@ static void mcp(Solver solver)
                               {"serverInfo", {{"name","blender-agent"},{"version","0.1.0"}}}};
       }
       else if (method == "ping") response["result"] = Json::object();
-      else if (method == "tools/list") response["result"] = {{"tools", tools_list()}};
+      else if (method == "tools/list") response["result"] = {{"tools", tools_list(output_dir.has_value())}};
       else if (method == "tools/call") {
         bool error = false;
         Json output;
@@ -216,7 +243,7 @@ int main(int argc, char **argv)
   using namespace blender::agent;
   try {
     if (argc < 2) {
-      std::cerr << "usage: blender-agent --mcp [manifold|exact|float]\n"
+      std::cerr << "usage: blender-agent --mcp [manifold|exact|float] [--output-dir DIR]\n"
                    "       blender-agent --benchmark [solver] [repetitions]\n"
                    "       blender-agent --demo output.glb [solver]\n";
       return 2;
@@ -225,11 +252,26 @@ int main(int argc, char **argv)
     if (mode != "--mcp" && mode != "--benchmark" && mode != "--demo") {
       throw std::runtime_error("unknown mode");
     }
+    #ifdef AGENT_DEFAULT_EXACT
+    constexpr const char *default_solver = "exact";
+#else
+    constexpr const char *default_solver = "manifold";
+#endif
     const auto solver = parse_solver(mode == "--demo" ?
-                                     (argc > 3 ? argv[3] : "manifold") :
-                                     (argc > 2 ? argv[2] : "manifold"));
+                                     (argc > 3 ? argv[3] : default_solver) :
+                                     (argc > 2 ? argv[2] : default_solver));
     Runtime runtime;
-    if (mode == "--mcp") mcp(solver);
+    if (mode == "--mcp") {
+      std::optional<std::filesystem::path> dir;
+      if (argc>3) {
+        if (argc!=5 || std::string(argv[3])!="--output-dir") {
+          throw std::runtime_error("expected --output-dir DIR");
+        }
+        dir=std::filesystem::canonical(argv[4]);
+        if (!std::filesystem::is_directory(*dir)) throw std::runtime_error("output dir missing");
+      }
+      mcp(solver,dir);
+    }
     else if (mode == "--benchmark") {
       int reps = argc > 3 ? std::stoi(argv[3]) : 7;
       if (reps < 1 || reps > 100) throw std::runtime_error("repetitions must be 1–100");

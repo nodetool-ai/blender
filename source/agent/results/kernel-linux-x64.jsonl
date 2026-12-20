@@ -1,0 +1,3 @@
+{"holes":1,"median_ms":9.908018,"vertices":72,"faces":40,"edges":112,"volume":19181.27133,"closed_oriented_edges":true,"samples_ms":[9.022326,9.341396,9.595047,9.908018,10.045245,10.310435,10.652059]}
+{"holes":20,"median_ms":127.164296,"vertices":1296,"faces":654,"edges":1988,"volume":18825.42658,"closed_oriented_edges":true,"samples_ms":[126.30279,126.399175,126.975402,127.164296,130.677198,134.465977,138.189828]}
+{"holes":100,"median_ms":935.764304,"vertices":6634,"faces":3331,"edges":10163,"volume":17327.13291,"closed_oriented_edges":true,"samples_ms":[846.503625,879.21655,885.820989,935.764304,941.296244,990.765349,1043.18414]}
