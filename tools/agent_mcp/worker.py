@@ -63,6 +63,13 @@ def run(q):
         exec(compile(q["code"], "<agent>", "exec"), scope)
         return {"result": scope.get("result")}
     if q["op"] == "inspect":
+        extra = {}
+        if q.get("geometry"):
+            from diagnostics import topology
+
+            if not q["name"]:
+                raise ValueError("Supply a mesh name for geometry")
+            extra["geometry"] = topology(scene.objects[q["name"]])
         start = q["offset"]
         if start < 0 or not 1 <= q["limit"] <= 200:
             raise ValueError("Need offset >= 0 and limit 1..200")
@@ -72,6 +79,7 @@ def run(q):
             else scene.objects[start : start + q["limit"]]
         )
         return {
+            **extra,
             "version": bpy.app.version_string,
             "count": len(scene.objects),
             "objects": [
@@ -93,6 +101,14 @@ def run(q):
             ],
         }
     if q["op"] == "preview":
+        if q.get("mode", "camera") != "camera":
+            import diagnostics
+
+            return diagnostics.preview(
+                q["mode"], q["view"], q["target"], q["width"], q["samples"]
+            )
+        if q.get("target") or q.get("view", "iso") != "iso":
+            raise ValueError("Select a diagnostic mode to use target or view")
         return render(scene, q["width"], q["samples"])
     if q["op"] == "save":
         name = q["filename"]

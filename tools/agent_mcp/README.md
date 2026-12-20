@@ -5,7 +5,7 @@ No Blender build or add-on is required. Tested on Linux x86-64 with Blender
 4.3.2 and Python 3.12. Install the SDK in the external Python environment.
 
     python3 -m venv .venv
-    .venv/bin/pip install mcp==1.29.0
+    .venv/bin/pip install mcp==1.29.0 "Pillow>=10.1"
     .venv/bin/python bench.py
 
 Example stdio client configuration (replace all paths, create output directory first)
@@ -94,3 +94,36 @@ closed surface, plus Sculta's reported topology. No inference, startup,
 preview or disk IO is timed. The milling case includes partial-depth slots,
 so auto and forced 3D use the same path. The final flange is saved and
 reopened in a separate Blender process to check mesh topology.
+
+## Visual checks
+
+The worker blocks on stdin between commands. There is no UI timer. A normal
+edit or inspection skips rendering and mesh analysis. Pillow runs in the MCP
+server only for labeled sheets. Use these MCP calls as needed.
+
+```python
+preview(mode="diagnostics", target="Plate", width=768)
+preview(mode="clay", view="quad", width=768)
+preview(mode="orientation", view="front", target="Plate", samples=4)
+inspect_scene(name="Plate", geometry=True)
+```
+
+Diagnostics combines clay shading, triangulated wire, face orientation
+(blue front, red back) and relative depth (near white) from a single angle.
+Quad combines iso, front, right and top for a single pass. Choose clay,
+wire, orientation or depth individually for a square image. Sheets need an
+even width of 384 to 2048. Each sheet uses four CPU renders in one MCP call.
+
+Auto-framing uses the visible evaluated mesh objects in the current view
+layer, or one named mesh. Curves, unrealized instances and volumes are
+omitted. A temporary scene holds mesh copies and a camera, then gets
+removed even on errors. Render handlers can still run. The ordinary camera
+preview remains available for full scenes. Red can be intentional on open
+surfaces. Check the named mesh's geometry report for boundary edges
+(included in non-manifold edges) and inconsistent winding on shared edges.
+These checks do not detect self-intersections.
+
+Run `python3 test_diagnostics.py` for MCP image, topology, cleanup and
+latency checks. Set BLENDER_SOLIDS_PATH as above to include the perforated
+plate test. Sheet timing uses a beveled cube, one warmup, five calls and
+includes image assembly and transport. No model is involved.
