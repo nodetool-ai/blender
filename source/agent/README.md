@@ -151,3 +151,25 @@ latency, export, and Sculta are not included. Raw samples are under
   more modeling verbs and structured diagnostics.
 - Integrate with NodeTool's Model3D IDs and editing operations via a worker
   backend. Avoid a GLB round trip for every transform by sharing mesh buffers.
+
+## Sculta comparison
+
+Use the native Linux x86-64 sculta-mcp v0.4.7 release from
+https://github.com/wrong-nebula/sculta/releases/tag/v0.4.7 and check out
+wrong-nebula/sculta at bdf85539a2b458ba50e2acd92ec8a15d3bbc048b for fixtures.
+
+```sh
+node source/agent/sculta_bench.mjs ../build-agent/bin/blender-agent-lite /path/to/sculta-mcp /path/to/sculta-checkout
+```
+
+This uses Sculta's bench/csg/plate20_batch.sculta and plate100_batch.sculta
+unchanged and translates them into equivalent native JSON batches with 32-sided
+cutters. Each sample starts a fresh worker and times one local stdio eval from
+writing the prebuilt frame through reading the reply after initialization.
+Excludes startup, client validation, export and inference. Includes server
+parsing, modeling and built-in checks. Each engine has one warmup and seven
+measured attempts with alternating order. Check closed edges, genus (assuming
+one connected surface), and polygonal volume within the printed precision.
+No median is reported for a workload with any measured failure. Request lengths
+include JSON-RPC framing. Results compare complete tool calls, not isolated
+solvers or Python overhead. See results/sculta-linux-x64.jsonl.
