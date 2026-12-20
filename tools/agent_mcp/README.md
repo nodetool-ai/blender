@@ -52,3 +52,45 @@ are specific to Blender 4.3.2. The benchmark prints valid counts out of eight
 and medians in milliseconds (first Boolean attempt excluded). Only compare
 timings for valid runs. Cold inspection includes worker launch after MCP
 initialization. Preview times include PNG transfer. No inference time included.
+
+## Accelerated solid modeling
+
+Install manifold3d 3.5.2 for Blender's embedded Python ABI. This example
+uses the Linux Blender 4.3.2 distro build with Python 3.13 and bundled NumPy.
+Check sys.version in your Blender first. Set BLENDER_SOLIDS_PATH in the MCP
+client environment to that absolute package directory.
+
+    python3 -m pip install --target /tmp/m313 --only-binary=:all: --python-version 3.13 --no-deps manifold3d==3.5.2
+
+In execute, request a batch explicitly. Existing bpy scripts are unaffected.
+
+```python
+from solids import box, cylinder
+plate = box(10, 10, .5)
+plate.cut(cylinder(.15, 1), [(i%10-4.5, i//10-4.5, 0) for i in range(100)])
+result = plate.commit("Plate")
+```
+
+Centered Z-aligned prisms accumulate translated cuts until commit. If all
+cutters span the full thickness, subtract cross sections and extrude once.
+Otherwise batch all differences in Manifold 3D. Set force_3d=True on commit
+to disable the optimization. Each commit creates a new editable triangle mesh
+using bulk arrays and checks oriented edges and volume after conversion.
+The Python recipe remains in memory only. Saved projects contain baked meshes,
+without a parametric modifier stack. Arbitrary meshes and angled cuts are
+outside this API. Use regular bpy for those.
+
+To reproduce the warm comparison with native Sculta 0.4.7 and the fixtures at
+wrong-nebula/sculta bdf85539a2b458ba50e2acd92ec8a15d3bbc048b:
+
+    BLENDER_SOLIDS_PATH=/tmp/m313 python3 compare.py /absolute/path/sculta-mcp /path/to/sculta
+
+Both MCP sessions persist. Each sample times one SDK call, rotating order,
+one warmup plus nine trials. Blender clears the previous test object and
+creates a fresh editable mesh. Sculta runs its original scripts in strict mode.
+The saved JSON lines include medians and all measured latencies in ms.
+Checks use polygonal volume and Euler characteristic assuming one connected
+closed surface, plus Sculta's reported topology. No inference, startup,
+preview or disk IO is timed. The milling case includes partial-depth slots,
+so auto and forced 3D use the same path. The final flange is saved and
+reopened in a separate Blender process to check mesh topology.

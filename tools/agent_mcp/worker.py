@@ -15,6 +15,7 @@ wire = os.fdopen(os.dup(1), "w")
 with open(os.devnull, "w") as sink:
     os.dup2(sink.fileno(), 1)
 output = Path(os.getenv("BLENDER_OUTPUT", ".")).resolve(strict=True)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 scope = {"bpy": bpy, "__name__": "__main__"}
 revision = 0
 
