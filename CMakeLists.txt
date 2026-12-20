@@ -387,6 +387,7 @@ endif()
 
 # Misc...
 option(WITH_HEADLESS "Build without graphical support (renderfarm, server mode only)" OFF)
+option(WITH_AGENT_RUNTIME "Build experimental standalone C++ geometry runtime" OFF)
 mark_as_advanced(WITH_HEADLESS)
 
 option(WITH_QUADRIFLOW "Build with QuadriFlow remesher support" ON)
@@ -2534,6 +2535,12 @@ add_subdirectory(tests)
 
 if(WITH_BLENDER)
   add_subdirectory(source/creator)
+  if(WITH_AGENT_RUNTIME)
+    if(WITH_PYTHON OR WITH_PYTHON_MODULE OR NOT WITH_HEADLESS)
+      message(FATAL_ERROR "WITH_AGENT_RUNTIME requires WITH_HEADLESS=ON and WITH_PYTHON=OFF")
+    endif()
+    add_subdirectory(source/agent)
+  endif()
 endif()
 
 
